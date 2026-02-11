@@ -1,0 +1,171 @@
+-- 1. Сброс схемы (ОСТОРОЖНО!)
+DROP TABLE IF EXISTS dates CASCADE;
+DROP TABLE IF EXISTS users CASCADE;
+DROP TABLE IF EXISTS cities CASCADE;
+
+-- 2. Создание таблиц
+-- Таблица городов
+CREATE TABLE cities (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    country VARCHAR(100) NOT NULL
+);
+
+-- Таблица пользователей (Шейхи и Студентки)
+CREATE TABLE users (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    role VARCHAR(20) NOT NULL CHECK (role IN ('sheikh', 'student')),
+    gender VARCHAR(10) NOT NULL, 
+    wallet NUMERIC(12, 2) DEFAULT 0, -- Кошелек
+    registration_fee_paid BOOLEAN DEFAULT FALSE
+);
+
+-- Таблица свиданий
+-- Используем tstzrange для хранения интервала времени (умная связь времени)
+CREATE TABLE dates (
+    id SERIAL PRIMARY KEY,
+    sheikh_id INT REFERENCES users(id),
+    student_id INT REFERENCES users(id),
+    city_id INT REFERENCES cities(id),
+    period tstzrange NOT NULL, -- Тип данных "диапазон времени с часовым поясом"
+    
+    -- Простая защита от дурака: шейх и студентка не могут быть одним лицом (хотя роли разные, но все же)
+    CONSTRAINT check_different_people CHECK (sheikh_id != student_id)
+);
+
+-- 3. Триггер на оплату при регистрации
+CREATE OR REPLACE FUNCTION check_registration_fee() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.role = 'sheikh' THEN
+        NEW.wallet := NEW.wallet - 10000;
+        NEW.registration_fee_paid := TRUE;
+        -- Если денег нет, баланс уйдет в минус, считаем это кредитом от банка Абу-Даби :)
+    ELSIF NEW.role = 'student' THEN
+        NEW.registration_fee_paid := TRUE; -- Бесплатно
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_user_register
+BEFORE INSERT ON users
+FOR EACH ROW EXECUTE FUNCTION check_registration_fee();
+
+-- 4. Генерация данных (Большие объемы)
+-- Заполним города
+INSERT INTO cities (name, country) VALUES 
+('Dubai', 'UAE'), ('Abu Dhabi', 'UAE'), ('London', 'UK'), 
+('Paris', 'France'), ('New York', 'USA'), ('Moscow', 'Russia'),
+('Istanbul', 'Turkey'), ('Riyadh', 'Saudi Arabia');
+
+-- Заполним пользователей (100 шейхов, 500 студенток)
+INSERT INTO users (name, role, gender, wallet)
+SELECT 
+    'Sheikh ' || generate_series, 
+    'sheikh', 
+    'male', 
+    1000000 
+FROM generate_series(1, 100);
+
+INSERT INTO users (name, role, gender, wallet)
+SELECT 
+    'Student ' || md5(random()::text), 
+    'student', 
+    'female', 
+    0 
+FROM generate_series(1, 500);
+
+-- ГЕНЕРАЦИЯ СВИДАНИЙ (100,000 свиданий для теста)
+-- Генерируем случайные интервалы. Могут быть пересечения!
+INSERT INTO dates (sheikh_id, student_id, city_id, period)
+SELECT 
+    (SELECT id FROM users WHERE role = 'sheikh' ORDER BY random() LIMIT 1),
+    (SELECT id FROM users WHERE role = 'student' ORDER BY random() LIMIT 1),
+    (SELECT id FROM cities ORDER BY random() LIMIT 1),
+    tstzrange(
+        timestamp '2024-01-01 10:00:00' + (random() * (interval '365 days')),
+        timestamp '2024-01-01 12:00:00' + (random() * (interval '365 days')) + (interval '2 hours') -- длительность ~2 часа
+    )
+FROM generate_series(1, 100000);
+
+-- 5. Очистка пересечений (Логика "Триггер слишком медленный для массовой вставки")
+-- Удаляем свидания, если у Шейха ИЛИ у Студентки уже есть свидание в это время.
+-- Оставляем то, у которого id меньше (кто первый встал, того и тапки).
+
+DELETE FROM dates d1
+WHERE EXISTS (
+    SELECT 1 FROM dates d2 
+    WHERE d1.id > d2.id -- d1 более поздняя запись (кандидат на удаление)
+    AND (
+        (d1.sheikh_id = d2.sheikh_id AND d1.period && d2.period) -- Пересечение у шейха
+        OR 
+        (d1.student_id = d2.student_id AND d1.period && d2.period) -- Пересечение у студентки
+    )
+);
+
+-- Теперь данные чистые. Создадим индекс для защиты на будущее (CONSTRAINT).
+-- Для этого нужно расширение btree_gist
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+ALTER TABLE dates 
+ADD CONSTRAINT no_sheikh_overlap EXCLUDE USING gist (sheikh_id WITH =, period WITH &&);
+
+ALTER TABLE dates 
+ADD CONSTRAINT no_student_overlap EXCLUDE USING gist (student_id WITH =, period WITH &&);
+
+-- ==========================================
+-- ЗАПРОСЫ И ОПТИМИЗАЦИЯ
+-- ==========================================
+
+-- 1. Все встречи в каком-то городе (например, Dubai)
+EXPLAIN ANALYZE
+SELECT d.id, u1.name as Sheikh, u2.name as Student, d.period 
+FROM dates d
+JOIN cities c ON d.city_id = c.id
+JOIN users u1 ON d.sheikh_id = u1.id
+JOIN users u2 ON d.student_id = u2.id
+WHERE c.name = 'Dubai';
+
+-- 2. Все встречи конкретного шейха
+EXPLAIN ANALYZE
+SELECT d.id, c.name as City, u2.name as Student, d.period
+FROM dates d
+JOIN users u1 ON d.sheikh_id = u1.id
+JOIN users u2 ON d.student_id = u2.id
+JOIN cities c ON d.city_id = c.id
+WHERE u1.name = 'Sheikh 1';
+
+-- 3. Самая скромная студентка (меньше всего свиданий)
+-- Используем LEFT JOIN, чтобы найти тех, у кого 0 свиданий
+EXPLAIN ANALYZE
+SELECT u.name, COUNT(d.id) as date_count
+FROM users u
+LEFT JOIN dates d ON u.id = d.student_id
+WHERE u.role = 'student'
+GROUP BY u.id
+ORDER BY date_count ASC
+LIMIT 1;
+
+-- 4. Самый любвеобильный шейх (больше всего свиданий)
+EXPLAIN ANALYZE
+SELECT u.name, COUNT(d.id) as date_count
+FROM users u
+JOIN dates d ON u.id = d.sheikh_id
+WHERE u.role = 'sheikh'
+GROUP BY u.id
+ORDER BY date_count DESC
+LIMIT 1;
+
+-- ==========================================
+-- УСКОРЕНИЕ (INDEXES)
+-- ==========================================
+
+-- Создание индексов (запустите это ПОСЛЕ первого замера EXPLAIN ANALYZE)
+CREATE INDEX idx_dates_city ON dates(city_id);
+CREATE INDEX idx_dates_sheikh ON dates(sheikh_id);
+CREATE INDEX idx_dates_student ON dates(student_id);
+CREATE INDEX idx_users_role ON users(role);
+CREATE INDEX idx_cities_name ON cities(name);
+
+-- После создания индексов снова запустите 4 запроса выше и сравните Execution Time.
