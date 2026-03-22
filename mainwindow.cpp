@@ -6,40 +6,67 @@
 #include <QDebug>
 #include <QTimer>
 #include <QRegularExpression>
+#include <QShortcut>
+#include <QKeySequence>
+#include <QHeaderView>
 
 MainWindow::MainWindow(const ConnectionParams &params, QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
-    , _params(params) // Инициализируем параметры
+    , _params(params)
 {
     ui->setupUi(this);
     setWindowTitle("AbuDabinder - Database Manager");
 
     if (!connectToDb()) {
-        // Если не подключились, закрываемся через таймер (так как это конструктор)
         QTimer::singleShot(0, this, &MainWindow::close);
         return;
     }
 
     setupTableViews();
+    setupSplitters();
 
-    connect(ui->pb_executeQuery, &QPushButton::clicked, this, &MainWindow::executeQuery);
-    connect(ui->tableView_tables, &QTableView::doubleClicked, this, &MainWindow::onTableClicked);
-    connect(ui->tableView_Query, &QTableView::doubleClicked, this, &MainWindow::onQueryHistoryClicked);
+    connect(ui->pb_executeQuery, &QPushButton::clicked,
+            this, &MainWindow::executeQuery);
+    connect(ui->pb_clearHistory, &QPushButton::clicked,
+            this, &MainWindow::clearHistory);
+
+    QShortcut *shortcut = new QShortcut(QKeySequence("Ctrl+Return"), this);
+    connect(shortcut, &QShortcut::activated, this, &MainWindow::executeQuery);
+
+    connect(ui->tableView_tables, &QTableView::doubleClicked,
+            this, &MainWindow::onTableClicked);
+    connect(ui->tableView_Query,  &QTableView::doubleClicked,
+            this, &MainWindow::onQueryHistoryClicked);
 }
 
-MainWindow::~MainWindow() {
+MainWindow::~MainWindow()
+{
     delete ui;
+}
+
+void MainWindow::setupSplitters()
+{
+    if (auto *l = centralWidget()->layout())
+        l->setContentsMargins(6, 6, 6, 6);
+
+    for (auto *w : findChildren<QWidget*>(QRegularExpression(
+             "widget_(tables|contents|history|query_area)")))
+        if (w->layout())
+            w->layout()->setContentsMargins(0, 0, 0, 0);
+
+    if (auto *s = findChild<QSplitter*>("splitter_main"))
+        s->setSizes({450, 250});
+    if (auto *s = findChild<QSplitter*>("splitter_top"))
+        s->setSizes({150, 550, 300});
 }
 
 bool MainWindow::connectToDb()
 {
-    // Добавляем БД. Если подключение с таким именем уже есть - используем его.
-    if (QSqlDatabase::contains("AbuConnection")) {
+    if (QSqlDatabase::contains("AbuConnection"))
         _db = QSqlDatabase::database("AbuConnection");
-    } else {
+    else
         _db = QSqlDatabase::addDatabase("QPSQL", "AbuConnection");
-    }
 
     _db.setHostName(_params._hostName);
     _db.setPort(_params._port);
@@ -53,15 +80,14 @@ bool MainWindow::connectToDb()
         return false;
     }
 
-    // Создаем таблицу истории, если её нет
-    QSqlQuery query(_db);
-    query.exec("CREATE TABLE IF NOT EXISTS query_history ("
-               "id SERIAL PRIMARY KEY, "
-               "query_text TEXT NOT NULL, "
-               "timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
-
+    QSqlQuery q(_db);
+    q.exec("CREATE TABLE IF NOT EXISTS query_history ("
+           "id SERIAL PRIMARY KEY, "
+           "query_text TEXT NOT NULL, "
+           "timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
     return true;
 }
+
 void MainWindow::setupTableViews()
 {
     _tablesModel = new QSqlQueryModel(this);
@@ -69,16 +95,19 @@ void MainWindow::setupTableViews()
     ui->tableView_tables->setModel(_tablesModel);
     ui->tableView_tables->setSelectionMode(QAbstractItemView::SingleSelection);
     ui->tableView_tables->setSelectionBehavior(QAbstractItemView::SelectRows);
-    _tablesModel->setHeaderData(0, Qt::Horizontal, "Таблица");
+    ui->tableView_tables->horizontalHeader()->setStretchLastSection(true);
 
     _queryHistoryModel = new QSqlQueryModel(this);
     ui->tableView_Query->setModel(_queryHistoryModel);
     ui->tableView_Query->setSelectionMode(QAbstractItemView::SingleSelection);
     ui->tableView_Query->setSelectionBehavior(QAbstractItemView::SelectRows);
-    _queryHistoryModel->setHeaderData(0, Qt::Horizontal, "Выполненные запросы");
+    ui->tableView_Query->horizontalHeader()->setStretchLastSection(true);
 
     _contentsModel = new QSqlQueryModel(this);
     ui->tableView_contents->setModel(_contentsModel);
+    ui->tableView_contents->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    ui->tableView_contents->horizontalHeader()->setStretchLastSection(false);
+    ui->tableView_contents->setWordWrap(false);
 
     refreshQueryHistory();
 }
@@ -86,151 +115,131 @@ void MainWindow::setupTableViews()
 void MainWindow::executeQuery()
 {
     QString queryText = ui->textEdit->toPlainText().trimmed();
-
-    if (queryText.isEmpty())
-    {
+    if (queryText.isEmpty()) {
         QMessageBox::warning(this, "Предупреждение", "Введите SQL запрос");
         return;
     }
 
-    bool isCreateTableQuery = queryText.contains(QRegularExpression(
-        "^CREATE\\s+TABLE", QRegularExpression::CaseInsensitiveOption
-        ));
-
-    bool isDropTableQuery = queryText.contains(QRegularExpression(
-        "^DROP\\s+TABLE", QRegularExpression::CaseInsensitiveOption
-        ));
-
-    bool isSelectQuery = queryText.contains(QRegularExpression(
-        "^SELECT", QRegularExpression::CaseInsensitiveOption
-        ));
-
-    bool isTruncateQuery = queryText.contains(QRegularExpression(
-        "^TRUNCATE", QRegularExpression::CaseInsensitiveOption
-        ));
+    bool isCreateTable = queryText.contains(QRegularExpression("^CREATE\\s+TABLE",
+                                                               QRegularExpression::CaseInsensitiveOption));
+    bool isDropTable   = queryText.contains(QRegularExpression("^DROP\\s+TABLE",
+                                                             QRegularExpression::CaseInsensitiveOption));
+    bool isSelect      = queryText.contains(QRegularExpression("^SELECT",
+                                                          QRegularExpression::CaseInsensitiveOption));
+    bool isTruncate    = queryText.contains(QRegularExpression("^TRUNCATE",
+                                                            QRegularExpression::CaseInsensitiveOption));
+    bool isExplain     = queryText.contains(QRegularExpression("^EXPLAIN",
+                                                           QRegularExpression::CaseInsensitiveOption));
 
     QSqlQuery query(_db);
-
-    bool isExplainAnalyze = queryText.contains(QRegularExpression(
-        "^EXPLAIN\\s+ANALYZE", QRegularExpression::CaseInsensitiveOption
-        ));
-
     query.exec("BEGIN");
 
-    bool success = query.exec(queryText);
-
-    if (!success)
-    {
+    if (!query.exec(queryText)) {
         query.exec("ROLLBACK");
         QMessageBox::critical(this, "Ошибка запроса",
-                              "Ошибка выполнения запроса:\n" + query.lastError().text());
+                              "Ошибка:\n" + query.lastError().text());
         return;
     }
 
     query.exec("COMMIT");
-
     addQueryToHistory(queryText);
 
-    if (isCreateTableQuery)
-    {
+    if (isCreateTable) {
         refreshTableList();
-        statusBar()->showMessage("Таблица создана успешно");
-    }
-    else if (isDropTableQuery || isTruncateQuery)
-    {
-        QString droppedTableName = extractTableNameFromDropQuery(queryText);
-
-        if (!droppedTableName.isEmpty() && _tableName == droppedTableName) {
+        statusBar()->showMessage("Таблица создана");
+    } else if (isDropTable || isTruncate) {
+        QString name = extractTableNameFromDropQuery(queryText);
+        if (!name.isEmpty() && _tableName == name) {
             _tableName.clear();
             ui->label_Contents->setText("Содержимое таблицы");
             _contentsModel->clear();
         }
-
         refreshTableList();
-        statusBar()->showMessage(isDropTableQuery ? "Таблица удалена успешно" : "Таблица очищена");
-    }
-    else if (isSelectQuery || isExplainAnalyze)
-    {
+        statusBar()->showMessage(isDropTable ? "Таблица удалена" : "Таблица очищена");
+    } else if (isSelect || isExplain) {
         _contentsModel->setQuery(queryText, _db);
-        ui->label_Contents->setText(isExplainAnalyze ? "Результат EXPLAIN ANALYZE" : "Результат SELECT запроса");
-        ui->tableView_contents->resizeColumnsToContents();
+        while (_contentsModel->canFetchMore())
+            _contentsModel->fetchMore();
 
-        QString message = isExplainAnalyze ? "EXPLAIN ANALYZE выполнен" :
-                              "SELECT запрос выполнен. Найдено записей: " + QString::number(_contentsModel->rowCount());
-        statusBar()->showMessage(message);
-    }
-    else
-    {
+        ui->label_Contents->setText(isExplain ? "Результат EXPLAIN ANALYZE" : "Результат SELECT");
+
+        if (isExplain)
+            ui->tableView_contents->horizontalHeader()
+                ->setSectionResizeMode(0, QHeaderView::Stretch);
+        else
+            ui->tableView_contents->resizeColumnsToContents();
+
+        statusBar()->showMessage(isExplain
+                                     ? "EXPLAIN выполнен"
+                                     : QString("Найдено записей: %1").arg(_contentsModel->rowCount()));
+    } else {
         if (!_tableName.isEmpty())
-        {
             refreshTableContents();
-        }
         statusBar()->showMessage("Запрос выполнен успешно");
     }
 }
 
-QString MainWindow::extractTableNameFromDropQuery(const QString &queryText)
+void MainWindow::clearHistory()
 {
-    QRegularExpression dropRegex("DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?\\s+([\\w_]+)",
-                                 QRegularExpression::CaseInsensitiveOption);
+    auto btn = QMessageBox::question(this, "Очистка истории",
+                                     "Очистить всю историю запросов?",
+                                     QMessageBox::Yes | QMessageBox::No);
+    if (btn != QMessageBox::Yes) return;
 
-    QRegularExpression truncateRegex("TRUNCATE\\s+TABLE?\\s+([\\w_]+)",
-                                     QRegularExpression::CaseInsensitiveOption);
-
-    QRegularExpressionMatch dropMatch = dropRegex.match(queryText);
-    if (dropMatch.hasMatch()) {
-        return dropMatch.captured(1).trimmed();
+    QSqlQuery q(_db);
+    if (!q.exec("DELETE FROM query_history")) {
+        QMessageBox::warning(this, "Ошибка",
+                             "Не удалось очистить историю:\n" + q.lastError().text());
+        return;
     }
-
-    QRegularExpressionMatch truncateMatch = truncateRegex.match(queryText);
-    if (truncateMatch.hasMatch()) {
-        return truncateMatch.captured(1).trimmed();
-    }
-
-    return QString();
+    refreshQueryHistory();
+    statusBar()->showMessage("История запросов очищена", 3000);
 }
 
-void MainWindow::addQueryToHistory(const QString& queryText)
+QString MainWindow::extractTableNameFromDropQuery(const QString &queryText)
 {
-    QSqlQuery historyQuery(_db);
-    historyQuery.prepare("INSERT INTO query_history (query_text) VALUES (?)");
-    historyQuery.addBindValue(queryText);
+    QRegularExpression dropRe("DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?\\s+([\\w_]+)",
+                              QRegularExpression::CaseInsensitiveOption);
+    QRegularExpression truncRe("TRUNCATE\\s+TABLE?\\s+([\\w_]+)",
+                               QRegularExpression::CaseInsensitiveOption);
+    auto m = dropRe.match(queryText);
+    if (m.hasMatch()) return m.captured(1).trimmed();
+    m = truncRe.match(queryText);
+    if (m.hasMatch()) return m.captured(1).trimmed();
+    return {};
+}
 
-    if (!historyQuery.exec()) {
-        qDebug() << "Error adding query to history:" << historyQuery.lastError().text();
-    }
-
+void MainWindow::addQueryToHistory(const QString &queryText)
+{
+    QSqlQuery q(_db);
+    q.prepare("INSERT INTO query_history (query_text) VALUES (?)");
+    q.addBindValue(queryText);
+    if (!q.exec())
+        qDebug() << "History error:" << q.lastError().text();
     refreshQueryHistory();
 }
 
 void MainWindow::refreshQueryHistory()
 {
-    _queryHistoryModel->setQuery("SELECT query_text FROM query_history ORDER BY timestamp DESC", _db);
-    if (_queryHistoryModel->lastError().isValid()) {
-        qDebug() << "Error refreshing query history:" << _queryHistoryModel->lastError().text();
-    }
+    _queryHistoryModel->setQuery(
+        "SELECT query_text FROM query_history ORDER BY timestamp DESC", _db);
     _queryHistoryModel->setHeaderData(0, Qt::Horizontal, "Выполненные запросы");
 }
 
 void MainWindow::refreshTableList()
 {
-    QString query = "SELECT table_name FROM information_schema.tables "
-                    "WHERE table_schema = 'public' "
-                    "AND table_type = 'BASE TABLE' "
-                    "AND table_name != 'query_history' "
-                    "ORDER BY table_name";
-
-    _tablesModel->setQuery(query, _db);
-
-    if (_tablesModel->lastError().isValid()) {
-        qDebug() << "Error refreshing table list:" << _tablesModel->lastError().text();
-    }
+    _tablesModel->setQuery(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_schema = 'public' "
+        "AND table_type = 'BASE TABLE' "
+        "AND table_name != 'query_history' "
+        "ORDER BY table_name", _db);
+    _tablesModel->setHeaderData(0, Qt::Horizontal, "Таблица");
 }
 
 void MainWindow::onTableClicked(const QModelIndex &index)
 {
     if (!index.isValid()) return;
-
     _tableName = index.data().toString();
     refreshTableContents();
 }
@@ -238,42 +247,31 @@ void MainWindow::onTableClicked(const QModelIndex &index)
 void MainWindow::onQueryHistoryClicked(const QModelIndex &index)
 {
     if (!index.isValid()) return;
-
-    QString queryText = index.data().toString();
-
-    ui->textEdit->setPlainText(queryText);
-
-    QTextCursor cursor = ui->textEdit->textCursor();
-    cursor.movePosition(QTextCursor::End);
-    ui->textEdit->setTextCursor(cursor);
-
+    ui->textEdit->setPlainText(index.data().toString());
+    QTextCursor c = ui->textEdit->textCursor();
+    c.movePosition(QTextCursor::End);
+    ui->textEdit->setTextCursor(c);
     ui->textEdit->setFocus();
-
     statusBar()->showMessage("Запрос скопирован в редактор", 3000);
 }
 
 void MainWindow::refreshTableContents()
 {
-    if (_tableName.isEmpty())
-    {
-        return;
-    }
-
-    QString queryString = QString("SELECT * FROM \"%1\"").arg(_tableName);
-    _contentsModel->setQuery(queryString, _db);
-
-    if (_contentsModel->lastError().isValid())
-    {
+    if (_tableName.isEmpty()) return;
+    _contentsModel->setQuery(
+        QString("SELECT * FROM \"%1\"").arg(_tableName), _db);
+    if (_contentsModel->lastError().isValid()) {
         QMessageBox::warning(this, "Ошибка",
-                             "Не удалось загрузить данные таблицы:\n" +
+                             "Не удалось загрузить таблицу:\n" +
                                  _contentsModel->lastError().text());
         return;
     }
-
+    while (_contentsModel->canFetchMore())
+        _contentsModel->fetchMore();
+    ui->tableView_contents->horizontalHeader()
+        ->setSectionResizeMode(QHeaderView::Interactive);
     ui->label_Contents->setText(QString("Содержимое таблицы: %1").arg(_tableName));
     ui->tableView_contents->resizeColumnsToContents();
-
-    statusBar()->showMessage(QString("Таблица: %1. Записей: %2")
-                                 .arg(_tableName)
-                                 .arg(_contentsModel->rowCount()));
+    statusBar()->showMessage(QString("Таблица: %1 | Записей: %2")
+                                 .arg(_tableName).arg(_contentsModel->rowCount()));
 }

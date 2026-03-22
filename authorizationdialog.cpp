@@ -25,18 +25,20 @@ AuthorizationDialog::AuthorizationDialog(QWidget *parent)
     QLabel *passsword_label = new QLabel(tr("Пароль"), this);
 
     m_db_name_line_edit = new QLineEdit(this);
-    m_db_name_line_edit->setPlaceholderText("Abudhabinder.db");
+    m_db_name_line_edit->setPlaceholderText("abudabinder");
+    m_db_name_line_edit->setText("abudabinder");
 
     m_user_name_line_edit = new QLineEdit(this);
-    m_user_name_line_edit->setPlaceholderText("user");
+    m_user_name_line_edit->setPlaceholderText("postgres");
+    m_user_name_line_edit->setText("postgres");
 
     m_host_line_edit = new QLineEdit(this);
-    m_host_line_edit->setPlaceholderText("localhost");
-    m_host_line_edit->setText("localhost");
+    m_host_line_edit->setPlaceholderText("127.0.0.1");
+    m_host_line_edit->setText("127.0.0.1");
 
     m_port_spin_box = new QSpinBox(this);
     m_port_spin_box->setRange(1, 10000);
-    m_port_spin_box->setValue(5432); // Стандартный порт PostgreSQL
+    m_port_spin_box->setValue(5432);
 
     m_passsword_line_edit = new QLineEdit(this);
     m_passsword_line_edit->setEchoMode(QLineEdit::Password);
@@ -113,7 +115,7 @@ void AuthorizationDialog::onOkClicked()
     _params._password = m_passsword_line_edit->text();
 
     QUrl db_url;
-    db_url.setScheme("postgresql"); // или другая СУБД
+    db_url.setScheme("postgresql");
     db_url.setHost(_params._hostName);
     db_url.setPort(_params._port);
     db_url.setUserName(_params._username);

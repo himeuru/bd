@@ -4,7 +4,8 @@
 #include <QMainWindow>
 #include <QSqlDatabase>
 #include <QSqlQueryModel>
-#include "utility.h" // Важно подключить
+#include <QSplitter>
+#include "utility.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -15,31 +16,33 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    // Изменили конструктор
     explicit MainWindow(const ConnectionParams &params, QWidget *parent = nullptr);
     ~MainWindow();
 
 private slots:
     void executeQuery();
+    void clearHistory();
     void onTableClicked(const QModelIndex &index);
     void onQueryHistoryClicked(const QModelIndex &index);
 
 private:
-    bool connectToDb(); // Функция теперь использует поле _params
-    void setupTableViews();
-    void refreshTableList();
-    void refreshTableContents();
-    void refreshQueryHistory();
-    void addQueryToHistory(const QString& queryText);
+    bool    connectToDb();
+    void    setupTableViews();
+    void    setupSplitters();
+    void    refreshTableList();
+    void    refreshTableContents();
+    void    refreshQueryHistory();
+    void    addQueryToHistory(const QString &queryText);
     QString extractTableNameFromDropQuery(const QString &queryText);
 
-    Ui::MainWindow *ui;
-    QSqlDatabase _db;
-    ConnectionParams _params; // Храним параметры
-    QString _tableName;
+    Ui::MainWindow   *ui;
+    QSqlDatabase      _db;
+    ConnectionParams  _params;
+    QString           _tableName;
 
-    QSqlQueryModel* _tablesModel;
-    QSqlQueryModel* _queryHistoryModel;
-    QSqlQueryModel* _contentsModel;
+    QSqlQueryModel *_tablesModel       = nullptr;
+    QSqlQueryModel *_queryHistoryModel = nullptr;
+    QSqlQueryModel *_contentsModel     = nullptr;
 };
+
 #endif // MAINWINDOW_H
