@@ -25,16 +25,16 @@ AuthorizationDialog::AuthorizationDialog(QWidget *parent)
     QLabel *passsword_label = new QLabel(tr("Пароль"), this);
 
     m_db_name_line_edit = new QLineEdit(this);
-    m_db_name_line_edit->setPlaceholderText("abudabinder");
-    m_db_name_line_edit->setText("abudabinder");
+    m_db_name_line_edit->setPlaceholderText("fn11_student");
+    m_db_name_line_edit->setText("fn11_student");
 
     m_user_name_line_edit = new QLineEdit(this);
-    m_user_name_line_edit->setPlaceholderText("postgres");
-    m_user_name_line_edit->setText("postgres");
+    m_user_name_line_edit->setPlaceholderText("student");
+    m_user_name_line_edit->setText("student");
 
     m_host_line_edit = new QLineEdit(this);
     m_host_line_edit->setPlaceholderText("127.0.0.1");
-    m_host_line_edit->setText("127.0.0.1");
+    m_host_line_edit->setText("virtual.fn11.bmstu.ru");
 
     m_port_spin_box = new QSpinBox(this);
     m_port_spin_box->setRange(1, 10000);

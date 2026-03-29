@@ -45,6 +45,48 @@ MainWindow::~MainWindow()
     delete ui;
 }
 
+// ── Разбивает SQL-скрипт на отдельные инструкции ──────────────
+// Понимает $$ блоки (тело функций plpgsql) — внутри них ; не разделитель
+QStringList MainWindow::splitScript(const QString &script)
+{
+    QStringList statements;
+    QString     current;
+    bool        inDollar = false;   // находимся ли внутри $$ ... $$
+    int         i        = 0;
+
+    while (i < script.size()) {
+        // Проверяем начало/конец $$ блока
+        if (i + 1 < script.size() &&
+            script[i] == '$' && script[i + 1] == '$')
+        {
+            inDollar = !inDollar;
+            current += "$$";
+            i += 2;
+            continue;
+        }
+
+        // Точка с запятой вне $$ блока — конец инструкции
+        if (script[i] == ';' && !inDollar) {
+            QString stmt = current.trimmed();
+            if (!stmt.isEmpty())
+                statements << stmt;
+            current.clear();
+            i++;
+            continue;
+        }
+
+        current += script[i];
+        i++;
+    }
+
+    // Последняя инструкция без ; в конце
+    QString stmt = current.trimmed();
+    if (!stmt.isEmpty())
+        statements << stmt;
+
+    return statements;
+}
+
 void MainWindow::setupSplitters()
 {
     if (auto *l = centralWidget()->layout())
@@ -114,12 +156,50 @@ void MainWindow::setupTableViews()
 
 void MainWindow::executeQuery()
 {
-    QString queryText = ui->textEdit->toPlainText().trimmed();
-    if (queryText.isEmpty()) {
+    QString fullText = ui->textEdit->toPlainText().trimmed();
+    if (fullText.isEmpty()) {
         QMessageBox::warning(this, "Предупреждение", "Введите SQL запрос");
         return;
     }
 
+    QStringList statements = splitScript(fullText);
+
+    // Один запрос — старый путь с отображением результата
+    if (statements.size() == 1) {
+        executeSingle(statements.first(), true);
+        return;
+    }
+
+    // Несколько инструкций — скриптовый режим
+    int  total   = statements.size();
+    int  done    = 0;
+    bool hasError = false;
+
+    QSqlQuery q(_db);
+    for (const QString &stmt : statements) {
+        if (!q.exec(stmt)) {
+            QMessageBox::critical(this, "Ошибка скрипта",
+                                  QString("Инструкция %1 из %2:\n%3\n\nSQL:\n%4")
+                                      .arg(done + 1).arg(total)
+                                      .arg(q.lastError().text())
+                                      .arg(stmt.left(300)));
+            hasError = true;
+            break;
+        }
+        done++;
+    }
+
+    addQueryToHistory(fullText);
+    refreshTableList();
+
+    if (!hasError) {
+        statusBar()->showMessage(
+            QString("Скрипт выполнен: %1 инструкций").arg(done));
+    }
+}
+
+void MainWindow::executeSingle(const QString &queryText, bool showResult)
+{
     bool isCreateTable = queryText.contains(QRegularExpression("^CREATE\\s+TABLE",
                                                                QRegularExpression::CaseInsensitiveOption));
     bool isDropTable   = queryText.contains(QRegularExpression("^DROP\\s+TABLE",
@@ -161,7 +241,8 @@ void MainWindow::executeQuery()
         while (_contentsModel->canFetchMore())
             _contentsModel->fetchMore();
 
-        ui->label_Contents->setText(isExplain ? "Результат EXPLAIN ANALYZE" : "Результат SELECT");
+        ui->label_Contents->setText(isExplain
+                                        ? "Результат EXPLAIN ANALYZE" : "Результат SELECT");
 
         if (isExplain)
             ui->tableView_contents->horizontalHeader()

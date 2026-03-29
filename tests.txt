@@ -1,0 +1,81 @@
+host		virtual.fn11.bmstu.ru
+dbname		fn11_student
+port 		5432
+login		student
+password	bmstu
+
+
+1) Все встречи в конкретном городе (например, Dubai)
+EXPLAIN ANALYZE
+SELECT
+    d.sheikh_username,
+    d.student_username,
+    d.city_name,
+    d.start_time,
+    d.end_time
+FROM gdm_dates d
+WHERE d.city_name = 'Dubai';
+
+2) Все встречи конкретного шейха
+EXPLAIN ANALYZE
+SELECT
+    d.student_username,
+    d.city_name,
+    d.start_time,
+    d.end_time
+FROM gdm_dates d
+WHERE d.sheikh_username = 'Sheikh_10502';
+
+3) Найти самую скромную студентку (меньше всего свиданий или их вообще нет)
+EXPLAIN ANALYZE
+SELECT
+    s.username,
+    s.gender,
+    s.origin_country,
+    COUNT(d.start_time) AS dates_count
+FROM gdm_students s
+LEFT JOIN gdm_dates d ON s.username = d.student_username
+GROUP BY s.username, s.gender, s.origin_country
+ORDER BY dates_count ASC
+LIMIT 1;
+
+4) Самого любвеобильного шейха (больше всего свиданий)
+EXPLAIN ANALYZE
+SELECT
+    s.username,
+    s.gender,
+    s.country,
+    COUNT(d.sheikh_username) AS dates_count
+FROM gdm_sheikhs s
+LEFT JOIN gdm_dates d ON s.username = d.sheikh_username
+GROUP BY s.username, s.gender, s.country
+ORDER BY dates_count DESC
+LIMIT 1;
+
+5) на гендеры
+-- Должно упасть с ошибкой "одного пола":
+
+INSERT INTO dates (sheikh_username, student_username, city_name, start_time, end_time)
+VALUES ('Sheikh_3', 'Student_3', 'Dubai', '2030-01-01 10:00', '2030-01-01 13:00');
+
+-- Sheikh_3: female (3%3=0), Student_3: male (3%3=0) → оба не того пола
+
+-- Должно упасть при смене пола:
+
+UPDATE sheikhs SET gender = 'female' WHERE username = 'Sheikh_1';
+
+-- Sheikh_1 сейчас male и имеет свидания с female-студентками → запрет
+
+
+дропы
+DROP TRIGGER IF EXISTS trg_no_overlap ON dates;
+DROP TRIGGER IF EXISTS trg_check_dates ON dates;
+DROP TRIGGER IF EXISTS trg_sheikh_gender_change ON sheikhs;
+DROP TRIGGER IF EXISTS trg_student_gender_change ON students;
+DROP TRIGGER IF EXISTS trg_check_dates ON gdm_dates;
+DROP TRIGGER IF EXISTS trg_sheikh_gender_change ON gdm_sheikhs;
+DROP TRIGGER IF EXISTS trg_student_gender_change ON gdm_students;
+DROP FUNCTION IF EXISTS fn_check_overlap();
+DROP FUNCTION IF EXISTS fn_check_dates();
+DROP FUNCTION IF EXISTS fn_sheikh_gender_change();
+DROP FUNCTION IF EXISTS fn_student_gender_change();

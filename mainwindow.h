@@ -26,14 +26,16 @@ private slots:
     void onQueryHistoryClicked(const QModelIndex &index);
 
 private:
-    bool    connectToDb();
-    void    setupTableViews();
-    void    setupSplitters();
-    void    refreshTableList();
-    void    refreshTableContents();
-    void    refreshQueryHistory();
-    void    addQueryToHistory(const QString &queryText);
-    QString extractTableNameFromDropQuery(const QString &queryText);
+    bool        connectToDb();
+    void        setupTableViews();
+    void        setupSplitters();
+    void        refreshTableList();
+    void        refreshTableContents();
+    void        refreshQueryHistory();
+    void        addQueryToHistory(const QString &queryText);
+    void        executeSingle(const QString &queryText, bool showResult);
+    QStringList splitScript(const QString &script);
+    QString     extractTableNameFromDropQuery(const QString &queryText);
 
     Ui::MainWindow   *ui;
     QSqlDatabase      _db;
